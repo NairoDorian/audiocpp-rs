@@ -34,6 +34,8 @@ thread_local! {
 /// Sends every audio.cpp and ggml log line to `callback`. It may be called from
 /// audio.cpp's worker threads; `text` may end with a newline. A panic inside it
 /// is caught (it never unwinds into C).
+///
+/// In `dynamic`-only mode, call [`crate::load_library`] first or use [`try_set_log_callback`].
 pub fn set_log_callback<F>(callback: F)
 where
     F: Fn(LogLevel, &str) + Send + Sync + 'static,
@@ -41,6 +43,16 @@ where
     *CALLBACK.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(callback));
     // SAFETY: `trampoline` is a valid callback for the whole process lifetime.
     unsafe { sys::audiocpp_log_set(Some(trampoline), std::ptr::null_mut()) }
+}
+
+/// Fallible version of [`set_log_callback`] that verifies the library is loaded first.
+pub fn try_set_log_callback<F>(callback: F) -> crate::Result<()>
+where
+    F: Fn(LogLevel, &str) + Send + Sync + 'static,
+{
+    crate::version::ensure_compatible()?;
+    set_log_callback(callback);
+    Ok(())
 }
 
 /// Drops every log line.

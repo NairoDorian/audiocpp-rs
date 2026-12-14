@@ -9,10 +9,18 @@ on:
         description: "Also build audio.cpp and run the model tests on Windows, Linux and macOS"
         type: boolean
         default: true
+      source:
+        description: "Trigger source (manual | follow)"
+        type: string
+        default: "manual"
+
+permissions:
+  contents: read
+  issues: write
 
 jobs:
-  # Fast, on every push: the bindings still match the pinned header, the model
-  # features still match the pinned tree, and the code is formatted.
+  # Fast, on every push/PR (no C++ build): formatting, ABI compatibility, generated
+  # model features, and zero-C++ `dynamic` mode clippy + tests.
   checks:
     runs-on: ubuntu-latest
     steps:
@@ -21,13 +29,15 @@ jobs:
           submodules: true
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: rustfmt
+          components: rustfmt, clippy
       - run: cargo fmt --all --check
-      - run: cargo xtask check-abi
+      - run: cargo xtask check-abi --compat
       - run: cargo xtask features --check
+      - run: cargo clippy --no-default-features --features dynamic,log --all-targets -- -D warnings
+      - run: cargo test --no-default-features --features dynamic --test dynamic_load
 
-  # On demand (Actions → ci → Run workflow): compiles audio.cpp from source on
-  # each OS and runs the model tests. Missing models fail here, never skip.
+  # On demand (or triggered by follow-audio-cpp): compiles audio.cpp from source on
+  # each OS and runs real model tests in BOTH bundled and dynamic modes.
   build-test:
     if: github.event_name == 'workflow_dispatch' && inputs.build
     strategy:
@@ -46,6 +56,67 @@ jobs:
           path: models
           key: test-models-v1
       - run: uv run scripts/fetch_test_models.py
-      - run: cargo test --release --features model-tiny_voca,model-sense_asr
+      - name: Bundled mode build and model tests
+        run: cargo test --release --features model-tiny_voca,model-sense_asr
         env:
           AUDIOCPP_REQUIRE_MODELS: "1"
+      - name: Dynamic mode tests against the built shared library (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          LIB=$(find "$PWD/target/release/build" -maxdepth 6 \( -name 'libaudiocpp.so' -o -name 'libaudiocpp.dylib' \) | head -n 1)
+          test -n "$LIB"
+          echo "Testing dynamic loading with: $LIB"
+          AUDIOCPP_LIB="$LIB" cargo test --release --no-default-features --features dynamic --test api --test dynamic_load
+      - name: Dynamic mode tests against the built shared library (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $lib = (Get-ChildItem -Path target/release/build -Recurse -Filter audiocpp.dll | Select-Object -First 1).FullName
+          if (-not $lib) { throw "audiocpp.dll not found under target/release/build" }
+          Write-Host "Testing dynamic loading with: $lib"
+          $env:AUDIOCPP_LIB = $lib
+          cargo test --release --no-default-features --features dynamic --test api --test dynamic_load
+
+  # If a scheduled follow-up pin passed Linux but broke on Windows or macOS, alert by issue/email.
+  notify-matrix-failure:
+    if: failure() && github.event_name == 'workflow_dispatch' && inputs.source == 'follow'
+    needs: [build-test]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/github-script@v7
+        with:
+          script: |
+            const { owner, repo } = context.repo;
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const label = 'upstream-breakage';
+            try {
+              await github.rest.issues.getLabel({ owner, repo, name: label });
+            } catch {
+              await github.rest.issues.createLabel({
+                owner, repo, name: label, color: 'd73a4a',
+                description: 'Automated follow-audio-cpp build, test, or breaking ABI failure'
+              });
+            }
+            const title = `Cross-platform CI failed after audio.cpp pin move (${context.sha.slice(0, 7)})`;
+            const body = [
+              `The 3-OS CI matrix (Windows / Linux / macOS) failed after an automated \`follow audio.cpp\` pin move.`,
+              ``,
+              `- **Commit:** \`${context.sha}\``,
+              `- **Workflow run:** ${runUrl}`,
+              ``,
+              `Inspect the failing OS job to see whether the regression is upstream or in the Rust build script.`,
+            ].join('\n');
+            const { data: existing } = await github.rest.issues.listForRepo({
+              owner, repo, state: 'open', labels: label, per_page: 10
+            });
+            if (existing.length > 0) {
+              await github.rest.issues.update({
+                owner, repo, issue_number: existing[0].number, title, body, assignees: [owner]
+              });
+            } else {
+              await github.rest.issues.create({
+                owner, repo, title, body, labels: [label], assignees: [owner]
+              });
+            }

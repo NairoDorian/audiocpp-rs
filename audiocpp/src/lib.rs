@@ -56,7 +56,7 @@ mod stream;
 mod task;
 mod version;
 
-pub use backend::{default_threads, Backend, BackendKind};
+pub use backend::{default_threads, Backend, BackendKind, SessionBackend};
 pub use error::{Error, Result, Status};
 pub use model::{Model, ModelConfig};
 pub use options::{OptionInfo, OptionScope, Options};
@@ -66,9 +66,13 @@ pub use result::{
     Artifact, ArtifactKind, Audio, ResultData, ResultView, Segment, SpeakerTurn, TaskResult, Transcript, Word,
 };
 pub use session::Session;
-pub use stream::{Event, Stream, StreamInput, StreamOutput, StreamPolicy, VoiceActivity, VoiceActivityKind};
-pub use task::{tasks, Mode, Task};
-pub use version::{abi_version, build_version, AbiVersion};
+pub use stream::{Event, EventView, Stream, StreamInput, StreamOutput, StreamPolicy, VoiceActivity, VoiceActivityKind};
+pub use task::{tasks, try_tasks, Mode, Task};
+pub use version::{
+    abi_version, build_version, is_library_loaded, supports_abi, try_abi_version, try_build_version, AbiVersion,
+};
+#[cfg(feature = "dynamic")]
+pub use version::{load_default_library, load_library, loaded_library_path};
 
 /// The raw C ABI, for anything the safe API does not cover.
 pub use audiocpp_sys as sys;

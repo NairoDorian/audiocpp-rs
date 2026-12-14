@@ -5,10 +5,10 @@
 ## What this repository is
 
 Two crates over audio.cpp's C ABI and nothing else:
-- `audiocpp-sys`: hand-written FFI for `include/audiocpp.h` + `build.rs`, which builds the pinned audio.cpp submodule (`audiocpp-sys/audio.cpp`) into one shared library;
+- `audiocpp-sys`: hand-written FFI for `include/audiocpp.h` (ABI 0.7.0, 82 functions) + `build.rs`, supporting both `bundled` (default: builds the pinned audio.cpp submodule into one shared library) and `dynamic` (zero-C++ runtime loading of a prebuilt `audiocpp.dll`/`.so`/`.dylib` via `libloading`);
 - `audiocpp`: the safe API.
 
-`xtask` holds the repository checks. The consumer is ZER0 (to be renamed FreeSpeech), which also runs `transcribe-cpp`; that is why coexistence matters (`docs/coexistence.md`).
+`xtask` holds the repository checks and 3-tier ABI automation. Primary consumers are **FreeSpeech** (desktop + Android, running next to `transcribe-cpp`, see `docs/coexistence.md`) and **Noodle** (isolated `noodle tts` worker using `dynamic` mode).
 
 ## Never
 
@@ -26,10 +26,13 @@ Two crates over audio.cpp's C ABI and nothing else:
 ```bash
 uv run scripts/fetch_test_models.py                         # test models into models/ (sha256-pinned)
 cargo test --release --features model-tiny_voca,model-sense_asr
-cargo xtask check-abi                                       # bindings == pinned header
+cargo test --no-default-features --features dynamic --test dynamic_load  # fast zero-C++ dynamic check
+cargo xtask check-abi                                       # strict: bindings + abi.lock == pinned header
+cargo xtask check-abi --compat                              # compat: allows backwards-compatible additive minor drift
 cargo xtask features --check                                # features == pinned model targets
 cargo xtask status --fetch                                  # the pin vs audio.cpp's release / main
 cargo xtask bump                                            # move the pin to audio.cpp's main + checks
+cargo clippy --no-default-features --features dynamic,log --all-targets -- -D warnings
 cargo clippy --release --features model-tiny_voca,model-sense_asr --all-targets
 ```
 

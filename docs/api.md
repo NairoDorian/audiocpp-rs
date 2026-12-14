@@ -15,12 +15,16 @@ Registry ──load──► Model ──session(task, mode, backend)──► S
 | `Registry::new()` | `audiocpp_registry_create(NULL, …)` | The loaders compiled in (`families()`). Checks the library's ABI once. |
 | `Model::load(&registry, path, &ModelConfig, &Options)` | `audiocpp_model_load` | `ModelConfig::family("…")` = `--family`; the options are load options. |
 | `model.session(&Task, Mode, &Backend, &Options)` | `audiocpp_session_create` | The options are session options. `session_with_impl` picks a backend implementation. |
-| `Request` | `audiocpp_request_*` | Text, audio, voice id or reference audio, style, options, option arrays, artifacts. Setters chain: `req.text("…")?.voice_id("…")?`. |
+| `session.backend()` | `audiocpp_session_backend` | Concrete resolved backend + device name/index (ABI `0.6+`), e.g. after requesting `BackendKind::Best`. |
+| `session.supports_batch()` / `run_batch` / `run_batch_with_callback` | `audiocpp_session_supports_batch`, `run_batch`, `run_batch_callback` | Native offline batching (ABI `0.7+`). Callback panics are caught across FFI and resumed in Rust. |
+| `Request` | `audiocpp_request_*` | Text, audio, voice id or reference audio, style, options, option arrays, artifacts. Setters chain: `req.text("…")?.voice_id("…")?`. `Request::try_new()` checks dynamic library readiness without panicking. |
 | `session.run(&request)` | `audiocpp_session_run` | Prepares implicitly; `prepare()` pays that cost ahead of a latency-sensitive run. |
 | `TaskResult` + `ResultData` | `audiocpp_result_*` | `audio()`, `text()`, `segments()`, `words()`, `speaker_turns()`, `named_audio()`, `artifacts()`, `custom_schema()`. |
 | `session.stream(Some(&request))` | `audiocpp_stream_start` | Then `push`, `next_event`, `finish`, `reset`; `session.stream_policy()` gives the preferred chunk. |
-| `Event` | `audiocpp_event_*` | `is_final()`, `result()` (a `ResultView`: partial text appears as its text), `voice_activity()`. |
-| `logging::*` | `audiocpp_log_set` | Process-wide. |
+| `session.set_stream_event_callback(f)` / `clear_stream_event_callback()` | `audiocpp_stream_set_event_callback` | Push-based streaming callback delivering borrowed `EventView<'_>` (ABI `0.5+`, e.g. TTS frame streaming); auto-cleared on drop. |
+| `Event` / `EventView<'_>` | `audiocpp_event_*` | `is_final()`, `result()` (a `ResultView`: partial text appears as its text), `voice_activity()`. |
+| `load_library(path)` / `load_default_library()` | *(feature `dynamic`)* | Loads a prebuilt `audiocpp` shared library at run time (`0.4+` compatible) without compiling C++. |
+| `logging::*` | `audiocpp_log_set` | Process-wide (`try_set_log_callback` checks dynamic readiness). |
 
 `Task` covers every token of the C vocabulary (`tts`, `asr`, `vad`, `diar`, `sep`, `gen`, `clon`, `vc`, `s2s`, `align`, `vdes`, `spk`, `svc`, `midi`, `wake`, `cls`); `Task::Other` carries one a newer audio.cpp adds. `audiocpp::tasks()` lists what the loaded library accepts, and `Task::from_spec_name` translates a model spec's spelling ("music" → `Generation`).
 

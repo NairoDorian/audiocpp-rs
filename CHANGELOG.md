@@ -1,5 +1,39 @@
 # Changelog
 
+## 0.3.0 — 2026-12-14
+
+**C ABI 0.7.0, runtime `dynamic` loading mode, Android NDK build wiring, and self-healing 3-tier upstream automation.**
+
+Pin moved to `audio.cpp` `9f1da8d3` (`v0.9.8-mr3-acemusic-9-g9f1da8d3`, 191 commits ahead of `604904ad`).
+
+### Added
+- **Dual loading modes behind one API (`bundled` + `dynamic`):**
+  - `bundled` *(default)*: compiles/links `audio.cpp` from the pinned submodule (or `AUDIOCPP_DIR`), keeping slim custom model builds and Android NDK support. `cmake` is now an optional build dependency (`bundled = ["dep:cmake"]`).
+  - `dynamic` (`default-features = false, features = ["dynamic"]`): zero-C++ runtime loading via `libloading` (`audiocpp::load_library`, `load_default_library`, `is_library_loaded`, `loaded_library_path`, `supports_abi`, `try_abi_version`, `try_build_version`, `try_tasks`, `Request::try_new`, `logging::try_set_log_callback`).
+  - Both features may be enabled simultaneously without conflict (Workspace feature unification safe): calls route to the dynamic library once loaded, otherwise to the bundled library.
+  - Accepts any compatible `audio.cpp` shared library from **C ABI 0.4.x through 0.7.x and newer 0.N.x minors**, resolving 0.5–0.7 symbols optionally and returning `Status::NotAvailable` / `false` cleanly on older libraries.
+  - On Windows, loads explicit DLL paths with `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` (with backslash normalization) so companion runtime DLLs (CUDA, OpenMP) resolve from the DLL's own directory without mutating `PATH`.
+  - New example [`audiocpp/examples/dynamic_tts.rs`](audiocpp/examples/dynamic_tts.rs) and test suite [`audiocpp/tests/dynamic_load.rs`](audiocpp/tests/dynamic_load.rs).
+- **C ABI 0.5, 0.6, and 0.7 support (82 functions total, up from 77):**
+  - **ABI 0.5 (#1520):** `Session::set_stream_event_callback` / `clear_stream_event_callback` + borrowed `EventView<'_>` for push-based streaming (such as TTS frame streaming), with panic-safe FFI trampoline and automatic cleanup on `Drop`.
+  - **ABI 0.6 (#1576):** `Session::backend() -> Result<SessionBackend>` and `BackendKind::from_name` to inspect the concrete primary backend and device resolved by `BackendKind::Best`.
+  - **ABI 0.7 (#1633):** `Session::supports_batch()`, `Session::run_batch(&[&Request])`, and `Session::run_batch_with_callback(&[&Request], F)` (catches callback panics across FFI and resumes them safely in Rust).
+- **Android NDK wiring in `audiocpp-sys/build.rs`:** detects `ANDROID_NDK_HOME` / `ANDROID_NDK_ROOT` / `NDK_HOME`, configures `android.toolchain.cmake`, `ANDROID_ABI`, `ANDROID_PLATFORM` (`AUDIOCPP_ANDROID_API`, default 26), `ANDROID_STL=c++_shared`, 16 KB ELF page alignment (`-Wl,-z,max-page-size=16384`), and disables OpenMP by default on Android (`AUDIOCPP_ANDROID_OPENMP=1` to opt in).
+- **3-tier self-healing automation + GitHub Issue / email alerts:**
+  - `cargo xtask check-abi` now classifies changes as **Clean**, **Additive** (backwards-compatible minor bump/new functions), or **Breaking** (`--compat` passes on Clean + Additive).
+  - `cargo xtask bump --allow-additive --report-file <path>` keeps the daily pin moving through backwards-compatible additive minor C API changes instead of stalling, while stopping before push on breaking changes.
+  - `.github/workflows/follow-audio-cpp.yml` now runs twice daily, tests **both** `bundled` and `dynamic` modes before pushing, opens/updates deduplicated GitHub Issues assigned to the repo owner (triggering GitHub email alerts) on `abi-drift` or `upstream-breakage`, and auto-closes them once resolved.
+  - `.github/workflows/ci.yml` adds fast zero-C++ `dynamic` clippy/test gates on every push, tests both `bundled` and `dynamic` across Windows/Linux/macOS, and opens an `upstream-breakage` issue if a scheduled follow-up breaks Windows or macOS.
+- **Model features:** regenerated to **162 targets** (up from 147).
+
+### Verified
+Windows 11, MSVC 14.52, CPU, `audio.cpp` `9f1da8d3` (`v0.9.8-mr3-acemusic-9-g9f1da8d3`, ABI `0.7.0`):
+- **Bundled mode** (`AUDIOCPP_REQUIRE_MODELS=1 cargo test --release --features model-tiny_voca,model-sense_asr`): **13 passed, 0 failed, 0 skipped** (`api` 7, `roundtrip` 3, `tiny_voca` 2 including ABI 0.6/0.7 assertions, doctest 1).
+- **Dynamic-only mode** (`AUDIOCPP_LIB=<built audiocpp.dll> AUDIOCPP_REQUIRE_MODELS=1 cargo test --release --no-default-features --features dynamic --test api --test dynamic_load`): **9 passed, 0 failed** (`api` 7, `dynamic_load` 2 including real TTS synthesis and ABI 0.6/0.7 queries, 0.16 s).
+- `cargo clippy --no-default-features --features dynamic,log --all-targets -- -D warnings`: clean (0 warnings).
+- `cargo clippy --features bundled,dynamic,log,model-tiny_voca,model-sense_asr --all-targets -- -D warnings`: clean (0 warnings).
+- `cargo fmt --all --check`, `cargo xtask check-abi`, `cargo xtask check-abi --compat`, `cargo xtask features --check`: all pass.
+
 ## 0.2.0 — 2026-11-26
 
 **The audio.cpp pin now follows audio.cpp's latest `main` commit** (`dd1ad8bd`, 41 commits after v0.9.6).

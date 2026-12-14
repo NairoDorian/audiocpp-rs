@@ -3,7 +3,9 @@
 
 mod common;
 
-use audiocpp::{Backend, Mode, Model, ModelConfig, OptionScope, Options, Registry, Request, ResultData, Task};
+use audiocpp::{
+    Backend, BackendKind, Mode, Model, ModelConfig, OptionScope, Options, Registry, Request, ResultData, Status, Task,
+};
 
 #[test]
 fn speaks_english_and_reuses_its_session() {
@@ -18,8 +20,23 @@ fn speaks_english_and_reuses_its_session() {
     assert!(names.iter().any(|n| n == "speed"), "request options: {names:?}");
 
     let mut session = model.session(&Task::Tts, Mode::Offline, &Backend::cpu(), &Options::new()).unwrap();
+
+    // ABI 0.6: resolved concrete backend inspection.
+    let backend = session.backend().expect("session backend metadata");
+    assert_eq!(backend.backend, "cpu");
+    assert_eq!(backend.kind, Some(BackendKind::Cpu));
+
+    // ABI 0.7: batch capability query and behaviour.
     let mut request = Request::new();
     request.text("Hello from Rust. This is audio dot cpp speaking.").unwrap().voice_id("M2").unwrap().seed(0).unwrap();
+    if session.supports_batch() {
+        let batch = session.run_batch(&[&request]).expect("native batch run");
+        assert_eq!(batch.len(), 1);
+        assert!(batch[0].audio().is_some());
+    } else {
+        assert_eq!(session.run_batch(&[&request]).unwrap_err().status(), Status::NotAvailable);
+        assert_eq!(session.run_batch_with_callback(&[&request], |_, _| {}).unwrap_err().status(), Status::NotAvailable);
+    }
 
     let first = session.run(&request).unwrap();
     let audio = first.audio().expect("a TTS result carries audio");

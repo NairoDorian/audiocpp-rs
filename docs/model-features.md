@@ -4,10 +4,11 @@
 
 One Cargo feature per audio.cpp model target. Enable a feature on `audiocpp` (or `audiocpp-sys`) to compile that family into the library; no model feature builds the core runtime only. Aliases are the other names audio.cpp accepts for the same target (for `AUDIOCPP_MODELS`).
 
-152 targets.
+162 targets.
 
 | Feature | Aliases |
 |---|---|
+| `model-ace_music` |  |
 | `model-ace_step` |  |
 | `model-apollo` |  |
 | `model-ast_audioset` |  |
@@ -24,11 +25,13 @@ One Cargo feature per audio.cpp model target. Enable a feature on `audiocpp` (or
 | `model-chatterbox_turbo` |  |
 | `model-citrinet_asr` |  |
 | `model-cohere_asr` |  |
+| `model-cohere_asr2` |  |
 | `model-confucius4_r2t2` |  |
 | `model-confucius4_tts` |  |
 | `model-controlfoley` |  |
 | `model-cosyvoice3` |  |
 | `model-crisperwhisper` |  |
+| `model-dbs` |  |
 | `model-demucs` |  |
 | `model-dettato` |  |
 | `model-ditto` |  |
@@ -46,9 +49,11 @@ One Cargo feature per audio.cpp model target. Enable a feature on `audiocpp` (or
 | `model-foundation_1` |  |
 | `model-fun_asr_nano` |  |
 | `model-gigaam_asr` |  |
+| `model-gigaedge_tts` |  |
 | `model-glm_tts` |  |
 | `model-granite5asr` |  |
 | `model-granite_speech5` |  |
+| `model-haru` |  |
 | `model-heartmula` |  |
 | `model-higgs_audio_stt` |  |
 | `model-higgs_audio_tts` |  |
@@ -68,9 +73,12 @@ One Cargo feature per audio.cpp model target. Enable a feature on `audiocpp` (or
 | `model-lfm2_audio` |  |
 | `model-lfm3_audio` |  |
 | `model-lfm_d1_omni` |  |
+| `model-libra_tts` |  |
 | `model-liveavatar` |  |
+| `model-longcat_audiodit2` |  |
 | `model-m5_tts` |  |
 | `model-magenta_realtime_2` |  |
+| `model-magenta_realtime_3` |  |
 | `model-magpie_tts` |  |
 | `model-maya1` |  |
 | `model-meanvc2` |  |
@@ -115,6 +123,7 @@ One Cargo feature per audio.cpp model target. Enable a feature on `audiocpp` (or
 | `model-qwen3_asr` |  |
 | `model-qwen3_forced_aligner` |  |
 | `model-qwen3_tts` |  |
+| `model-qwen_audio_jev` |  |
 | `model-realtime_reuse` |  |
 | `model-reuse` |  |
 | `model-reverb` |  |
@@ -156,6 +165,7 @@ One Cargo feature per audio.cpp model target. Enable a feature on `audiocpp` (or
 | `model-voxtral_tts` |  |
 | `model-whistle_asr` |  |
 | `model-xtts_v2` |  |
+| `model-yingmusic_singer_plus` |  |
 | `model-yue2` |  |
 | `model-zipvoice` |  |
 | `model-zonos2` |  |

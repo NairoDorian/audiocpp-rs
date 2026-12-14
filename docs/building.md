@@ -1,15 +1,19 @@
 # Building
 
-`audiocpp-sys/build.rs` builds audio.cpp from the pinned submodule (`audiocpp-sys/audio.cpp`) with CMake, through the [`cmake`](https://crates.io/crates/cmake) crate, into **one shared library** that contains audio.cpp, its ggml and the selected model families, and exports only the `audiocpp_*` functions.
+`audiocpp-sys` supports two loading modes behind the same Rust API:
+
+- **`bundled` (default):** `audiocpp-sys/build.rs` builds audio.cpp from the pinned submodule (`audiocpp-sys/audio.cpp`) with CMake, through the [`cmake`](https://crates.io/crates/cmake) crate, into **one shared library** that contains audio.cpp, its ggml and the selected model families, and exports only the `audiocpp_*` functions.
+- **`dynamic` (`default-features = false, features = ["dynamic"]`):** skips CMake and compile-time linking completely (no C++ compiler required; compiles in a few seconds). At run time, call `audiocpp::load_library(path)` (or set `AUDIOCPP_LIB`) to load any prebuilt `audiocpp.dll` / `libaudiocpp.so` / `libaudiocpp.dylib` (C ABI `0.4+`, including official `0xShug0/audio.cpp` GitHub Releases).
 
 ## Requirements
 
-| Platform | Needs |
+| Platform | Needs (`bundled` mode) |
 |---|---|
-| all | Rust 1.80+, CMake 3.20+, a C++17 compiler, git (for the submodule). Ninja is used when found (faster). |
+| all | Rust 1.80+, CMake 3.20+, a C++17 compiler, git (for the submodule). Ninja is used when found (faster). (`dynamic`-only mode needs Rust 1.80+ only.) |
 | Windows | Visual Studio 2022 or newer with the C++ workload. The build finds it through `vswhere` and loads `vcvars64.bat` itself, so a plain terminal works. |
 | Linux | gcc or clang; `libgomp` for the `openmp` feature. Vulkan: the Vulkan SDK / headers + `glslc`. |
 | macOS | Xcode command-line tools. Metal is on by default. The `openmp` feature has no effect: Apple's clang has no OpenMP, so ggml uses its own thread pool, as in audio.cpp's macOS releases. |
+| Android | Android NDK (`ANDROID_NDK_HOME` / `ANDROID_NDK_ROOT` / `NDK_HOME`). `build.rs` passes `android.toolchain.cmake`, `ANDROID_ABI` (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`), `ANDROID_STL=c++_shared`, 16 KB page alignment (`-Wl,-z,max-page-size=16384`), and disables OpenMP by default (`AUDIOCPP_ANDROID_OPENMP=1` to opt in). |
 | CUDA | the CUDA toolkit; `AUDIOCPP_CUDA_ARCHITECTURES` (default `native`: the GPU of the build machine). |
 
 ## What the build does
@@ -38,13 +42,16 @@ They come from `transcribe-cpp-sys`'s build script, where each fixed a measured 
 
 | Variable | Effect |
 |---|---|
-| `AUDIOCPP_DIR` | Link the prebuilt library in this directory and skip the build. It must hold `audiocpp.dll` + `audiocpp.lib`, `libaudiocpp.so` or `libaudiocpp.dylib` (for example `target/release/build/audiocpp-sys-*/out/build/bin`). Features are then inert: the prebuilt already decided its families. |
+| `AUDIOCPP_LIB` | (`dynamic` mode, runtime) Full path to a prebuilt `audiocpp.dll` / `libaudiocpp.so` / `libaudiocpp.dylib`, auto-loaded by `load_default_library()` or `Registry::new()`. |
+| `AUDIOCPP_DIR` | (`bundled` mode, build time) Link the prebuilt library in this directory and skip the build. It must hold `audiocpp.dll` + `audiocpp.lib`, `libaudiocpp.so` or `libaudiocpp.dylib` (for example `target/release/build/audiocpp-sys-*/out/build/bin`). Features are then inert: the prebuilt already decided its families. |
 | `AUDIOCPP_SOURCE_DIR` | Build this audio.cpp tree instead of the submodule (a lane worktree, a local checkout with a fix under test). |
 | `AUDIOCPP_MODELS` | Extra model targets, comma separated (aliases work too). |
 | `AUDIOCPP_MODEL_SET` | Force `full`, `core` or `custom`. |
 | `AUDIOCPP_CMAKE_ARGS` | Extra configure arguments, applied last so they win (`-DGGML_AVX512=ON`, …). Double quotes group a value with spaces. |
 | `AUDIOCPP_CMAKE_PROFILE` | CMake build type (default `Release`). |
 | `AUDIOCPP_CUDA_ARCHITECTURES` | `CMAKE_CUDA_ARCHITECTURES` for `cuda` (default `native`; set an explicit list such as `75;86;89` for a release). |
+| `AUDIOCPP_ANDROID_API` | Android API level for NDK builds (default `26`). |
+| `AUDIOCPP_ANDROID_OPENMP` | Set to opt in to OpenMP on Android (off by default to avoid shipping `libomp.so`). |
 | `AUDIOCPP_NO_NINJA`, `AUDIOCPP_NO_CCACHE` | Opt out of Ninja / the compiler cache. |
 | `CMAKE_GENERATOR` | When set, the build uses it and skips its own Ninja setup. |
 

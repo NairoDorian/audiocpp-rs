@@ -1,3 +1,4 @@
+use std::marker::PhantomData;
 use std::os::raw::c_int;
 use std::ptr::{self, NonNull};
 
@@ -60,7 +61,10 @@ impl StreamPolicy {
 }
 
 /// A stream in flight on a [`Session`]: push audio, pull events, finish.
-/// Pull-based: no callback crosses the FFI boundary.
+///
+/// Pull-based by default; for push-based streaming sessions (such as TTS frame
+/// streaming), register a callback with [`Session::set_stream_event_callback`]
+/// (C ABI 0.5+) before starting the stream.
 pub struct Stream<'s> {
     session: &'s mut Session,
 }
@@ -151,8 +155,40 @@ pub struct VoiceActivity {
     pub probability: f32,
 }
 
-/// One event of a stream. Its text, audio and segments read through
-/// [`Event::result`] (partial text appears as the result's text).
+unsafe fn read_event_is_final(ptr: *const sys::audiocpp_event) -> bool {
+    !ptr.is_null() && sys::audiocpp_event_is_final(ptr) == 1
+}
+
+unsafe fn read_event_result<'a>(ptr: *const sys::audiocpp_event) -> ResultView<'a> {
+    let raw = if ptr.is_null() { ptr::null() } else { sys::audiocpp_event_as_result(ptr) };
+    ResultView::new(raw)
+}
+
+unsafe fn read_event_voice_activity(ptr: *const sys::audiocpp_event) -> Vec<VoiceActivity> {
+    if ptr.is_null() {
+        return Vec::new();
+    }
+    let n = sys::audiocpp_event_voice_activity_count(ptr);
+    (0..n)
+        .filter_map(|i| {
+            let (mut kind, mut sample, mut probability) = (0, 0i64, 0f32);
+            let st = sys::audiocpp_event_voice_activity(ptr, i, &mut kind, &mut sample, &mut probability);
+            (st == sys::AUDIOCPP_OK).then_some(VoiceActivity {
+                kind: match kind {
+                    sys::AUDIOCPP_VOICE_ACTIVITY_SPEECH_START => VoiceActivityKind::SpeechStart,
+                    sys::AUDIOCPP_VOICE_ACTIVITY_SPEECH_END => VoiceActivityKind::SpeechEnd,
+                    sys::AUDIOCPP_VOICE_ACTIVITY_SPEECH_SEGMENT => VoiceActivityKind::SpeechSegment,
+                    other => VoiceActivityKind::Unknown(other),
+                },
+                sample,
+                probability,
+            })
+        })
+        .collect()
+}
+
+/// One owned event pulled from a stream. Its text, audio and segments read
+/// through [`Event::result`] (partial text appears as the result's text).
 pub struct Event {
     ptr: NonNull<sys::audiocpp_event>,
 }
@@ -163,35 +199,18 @@ unsafe impl Send for Event {}
 impl Event {
     pub fn is_final(&self) -> bool {
         // SAFETY: valid event.
-        unsafe { sys::audiocpp_event_is_final(self.ptr.as_ptr()) == 1 }
+        unsafe { read_event_is_final(self.ptr.as_ptr()) }
     }
 
     /// The event's outputs, borrowed from the event.
     pub fn result(&self) -> ResultView<'_> {
         // SAFETY: valid event; the view lives no longer than &self.
-        ResultView::new(unsafe { sys::audiocpp_event_as_result(self.ptr.as_ptr()) })
+        unsafe { read_event_result(self.ptr.as_ptr()) }
     }
 
     pub fn voice_activity(&self) -> Vec<VoiceActivity> {
-        let n = unsafe { sys::audiocpp_event_voice_activity_count(self.ptr.as_ptr()) };
-        (0..n)
-            .filter_map(|i| {
-                let (mut kind, mut sample, mut probability) = (0, 0i64, 0f32);
-                let st = unsafe {
-                    sys::audiocpp_event_voice_activity(self.ptr.as_ptr(), i, &mut kind, &mut sample, &mut probability)
-                };
-                (st == sys::AUDIOCPP_OK).then_some(VoiceActivity {
-                    kind: match kind {
-                        sys::AUDIOCPP_VOICE_ACTIVITY_SPEECH_START => VoiceActivityKind::SpeechStart,
-                        sys::AUDIOCPP_VOICE_ACTIVITY_SPEECH_END => VoiceActivityKind::SpeechEnd,
-                        sys::AUDIOCPP_VOICE_ACTIVITY_SPEECH_SEGMENT => VoiceActivityKind::SpeechSegment,
-                        other => VoiceActivityKind::Unknown(other),
-                    },
-                    sample,
-                    probability,
-                })
-            })
-            .collect()
+        // SAFETY: valid event.
+        unsafe { read_event_voice_activity(self.ptr.as_ptr()) }
     }
 }
 
@@ -205,5 +224,43 @@ impl Drop for Event {
 impl std::fmt::Debug for Event {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Event").field("final", &self.is_final()).finish_non_exhaustive()
+    }
+}
+
+/// A borrowed stream event delivered to a push callback registered via
+/// [`Session::set_stream_event_callback`] (C ABI 0.5+).
+///
+/// Valid only for the duration of the callback invocation; copy any audio or
+/// metadata you want to retain past the callback.
+pub struct EventView<'a> {
+    ptr: *const sys::audiocpp_event,
+    _life: PhantomData<&'a ()>,
+}
+
+impl EventView<'_> {
+    pub(crate) fn new(ptr: *const sys::audiocpp_event) -> Self {
+        EventView { ptr, _life: PhantomData }
+    }
+
+    pub fn is_final(&self) -> bool {
+        // SAFETY: borrowed pointer valid for `'a`.
+        unsafe { read_event_is_final(self.ptr) }
+    }
+
+    /// The event's outputs, borrowed for the duration of this view.
+    pub fn result(&self) -> ResultView<'_> {
+        // SAFETY: borrowed pointer valid for `&self`.
+        unsafe { read_event_result(self.ptr) }
+    }
+
+    pub fn voice_activity(&self) -> Vec<VoiceActivity> {
+        // SAFETY: borrowed pointer valid for `'a`.
+        unsafe { read_event_voice_activity(self.ptr) }
+    }
+}
+
+impl std::fmt::Debug for EventView<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EventView").field("final", &self.is_final()).finish_non_exhaustive()
     }
 }

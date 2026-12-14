@@ -109,6 +109,8 @@ impl fmt::Display for Task {
 }
 
 /// Every task this build of audio.cpp accepts, in its order.
+///
+/// In `dynamic`-only mode, call [`crate::load_library`] first or use [`try_tasks`].
 pub fn tasks() -> Vec<Task> {
     // SAFETY: plain queries; names are static.
     let n = unsafe { sys::audiocpp_task_count() };
@@ -118,6 +120,12 @@ pub fn tasks() -> Vec<Task> {
             (!p.is_null()).then(|| Task::from_token(&unsafe { ffi::string(p) }))
         })
         .collect()
+}
+
+/// Non-panicking version of [`tasks`], checking that a library is loaded first.
+pub fn try_tasks() -> crate::Result<Vec<Task>> {
+    crate::version::ensure_compatible()?;
+    Ok(tasks())
 }
 
 /// How a session takes its input.

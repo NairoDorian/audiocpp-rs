@@ -1,24 +1,26 @@
 name: follow audio.cpp
 
-# Keeps the audio.cpp pin on audio.cpp's latest main commit. Daily, and on demand (Actions →
-# follow audio.cpp → Run workflow):
-#   1. `cargo xtask bump`: move the submodule to audio.cpp's main, prove the bindings against
-#      its C header, regenerate the model features;
-#   2. build audio.cpp and run the model tests (Linux);
-#   3. push the move to main;
-#   4. start the full ci run (Windows, Linux, macOS) on it: a push made with the workflow's token
-#      starts no other workflow, so the ci run is started explicitly.
-# A changed C header, a failed build or a failed test stops the run before the push. The run
-# then fails, which notifies the repository owner; docs/updating-audio-cpp.md has the manual steps.
+# Keeps the audio.cpp pin on audio.cpp's latest main commit, independently of any local machine.
+# Runs twice daily (and on demand via Actions -> follow audio.cpp -> Run workflow):
+#   1. `cargo xtask bump --allow-additive`: moves the submodule to audio.cpp's main, classifies
+#      any C ABI change into clean / additive / breaking, and regenerates `model-*` features.
+#   2. Builds audio.cpp and runs real model tests in BOTH `bundled` and `dynamic` modes (Linux).
+#   3. Pushes the new pin to `main` (for clean and backwards-compatible additive commits).
+#   4. Triggers the full 3-OS `ci.yml` matrix (Windows, Linux, macOS).
+#   5. Manages deduplicated GitHub Issues (assigned to the repo owner for automatic email alerts):
+#      - `abi-drift` when upstream adds new backwards-compatible C API functions (pin still moves);
+#      - `upstream-breakage` when ABI breaks or build/tests fail (pin is NOT pushed);
+#      - auto-closes resolved issues when green again.
 
 on:
   schedule:
-    - cron: "23 4 * * *"
+    - cron: "23 4,16 * * *"
   workflow_dispatch:
 
 permissions:
   contents: write
   actions: write
+  issues: write
 
 concurrency:
   group: follow-audio-cpp
@@ -35,7 +37,7 @@ jobs:
 
       - name: Move the pin to audio.cpp main
         id: bump
-        run: cargo xtask bump
+        run: cargo xtask bump --allow-additive --report-file bump-report.md
 
       - uses: astral-sh/setup-uv@v5
         if: steps.bump.outputs.moved == 'true'
@@ -47,11 +49,22 @@ jobs:
       - name: Fetch the test models
         if: steps.bump.outputs.moved == 'true'
         run: uv run scripts/fetch_test_models.py
-      - name: Build audio.cpp and run the model tests
+
+      - name: Build audio.cpp and run bundled model tests
         if: steps.bump.outputs.moved == 'true'
         run: cargo test --release --features model-tiny_voca,model-sense_asr
         env:
           AUDIOCPP_REQUIRE_MODELS: "1"
+
+      - name: Run dynamic-loading tests against the built library
+        if: steps.bump.outputs.moved == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          LIB=$(find "$PWD/target/release/build" -name 'libaudiocpp.so' | head -n 1)
+          test -n "$LIB"
+          echo "Testing dynamic loading with: $LIB"
+          AUDIOCPP_LIB="$LIB" cargo test --release --no-default-features --features dynamic --test api --test dynamic_load
 
       - name: Push the new pin
         if: steps.bump.outputs.moved == 'true'
@@ -67,6 +80,114 @@ jobs:
 
       - name: Build and test the new pin on Windows, Linux and macOS
         if: steps.bump.outputs.moved == 'true'
-        run: gh workflow run ci.yml --ref main -f build=true
+        run: gh workflow run ci.yml --ref main -f build=true -f source=follow
         env:
           GH_TOKEN: ${{ github.token }}
+
+      - name: Update GitHub alert issues (email notifications)
+        if: always()
+        uses: actions/github-script@v7
+        env:
+          JOB_STATUS: ${{ job.status }}
+          MOVED: ${{ steps.bump.outputs.moved }}
+          FROM_SHA: ${{ steps.bump.outputs.from }}
+          TO_SHA: ${{ steps.bump.outputs.to }}
+          ABI_STATUS: ${{ steps.bump.outputs.abi_status }}
+          HEADER_ABI: ${{ steps.bump.outputs.header_abi }}
+          BINDINGS_ABI: ${{ steps.bump.outputs.bindings_abi }}
+          UNBOUND_COUNT: ${{ steps.bump.outputs.unbound_count }}
+        with:
+          script: |
+            const fs = require('fs');
+            const { owner, repo } = context.repo;
+            const runUrl = `${context.serverUrl}/${owner}/${repo}/actions/runs/${context.runId}`;
+            const status = process.env.JOB_STATUS;
+            const abiStatus = process.env.ABI_STATUS || 'unknown';
+            const fromSha = process.env.FROM_SHA || '?';
+            const toSha = process.env.TO_SHA || '?';
+            const headerAbi = process.env.HEADER_ABI || '?';
+            const bindingsAbi = process.env.BINDINGS_ABI || '?';
+            const unboundCount = process.env.UNBOUND_COUNT || '0';
+            const report = fs.existsSync('bump-report.md')
+              ? fs.readFileSync('bump-report.md', 'utf8')
+              : '';
+
+            async function ensureLabel(name, color, description) {
+              try {
+                await github.rest.issues.getLabel({ owner, repo, name });
+              } catch {
+                await github.rest.issues.createLabel({ owner, repo, name, color, description });
+              }
+            }
+
+            async function upsertIssue(label, title, body) {
+              const { data: existing } = await github.rest.issues.listForRepo({
+                owner, repo, state: 'open', labels: label, per_page: 10
+              });
+              if (existing.length > 0) {
+                const issue = existing[0];
+                await github.rest.issues.update({
+                  owner, repo, issue_number: issue.number, title, body, assignees: [owner]
+                });
+                console.log(`Updated issue #${issue.number} (${label})`);
+              } else {
+                const { data: created } = await github.rest.issues.create({
+                  owner, repo, title, body, labels: [label], assignees: [owner]
+                });
+                console.log(`Created issue #${created.number} (${label})`);
+              }
+            }
+
+            async function closeIssues(label, comment) {
+              const { data: existing } = await github.rest.issues.listForRepo({
+                owner, repo, state: 'open', labels: label, per_page: 10
+              });
+              for (const issue of existing) {
+                await github.rest.issues.createComment({ owner, repo, issue_number: issue.number, body: comment });
+                await github.rest.issues.update({ owner, repo, issue_number: issue.number, state: 'closed' });
+                console.log(`Closed issue #${issue.number} (${label})`);
+              }
+            }
+
+            if (status !== 'success') {
+              await ensureLabel('upstream-breakage', 'd73a4a', 'Automated follow-audio-cpp build, test, or breaking ABI failure');
+              const title = `Upstream audio.cpp follow failed (${fromSha}..${toSha}, ABI ${abiStatus})`;
+              const body = [
+                `The automated \`follow audio.cpp\` workflow failed while tracking \`0xShug0/audio.cpp\` \`main\`.`,
+                ``,
+                `- **Workflow run:** ${runUrl}`,
+                `- **Upstream range:** \`${fromSha}..${toSha}\``,
+                `- **ABI status:** \`${abiStatus}\` (bindings \`${bindingsAbi}\`, header \`${headerAbi}\`)`,
+                ``,
+                `The pin on \`main\` was **not** updated.`,
+                ``,
+                report,
+              ].join('\n');
+              await upsertIssue('upstream-breakage', title, body);
+              return;
+            }
+
+            await closeIssues(
+              'upstream-breakage',
+              `Resolved automatically: \`follow audio.cpp\` succeeded on \`${toSha}\` (${runUrl}).`
+            );
+
+            if (abiStatus === 'additive') {
+              await ensureLabel('abi-drift', 'fbca04', 'Backwards-compatible upstream C API additions waiting to be wrapped');
+              const title = `Upstream audio.cpp C API grew: ABI ${bindingsAbi} -> ${headerAbi} (${unboundCount} new functions)`;
+              const body = [
+                `\`0xShug0/audio.cpp\` made backwards-compatible additive changes to \`include/audiocpp.h\`.`,
+                ``,
+                `The pin **continued advancing** cleanly (all bundled + dynamic tests passed), so downstream apps keep getting upstream bugfixes. Wrap the new symbols whenever convenient:`,
+                ``,
+                `- **Workflow run:** ${runUrl}`,
+                ``,
+                report,
+              ].join('\n');
+              await upsertIssue('abi-drift', title, body);
+            } else if (abiStatus === 'clean') {
+              await closeIssues(
+                'abi-drift',
+                `Resolved: bindings now match \`include/audiocpp.h\` cleanly at ABI \`${headerAbi}\` (${runUrl}).`
+              );
+            }

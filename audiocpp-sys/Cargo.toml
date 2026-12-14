@@ -1,6 +1,6 @@
 [package]
 name = "audiocpp-sys"
-description = "Raw FFI bindings to audio.cpp's C ABI (audiocpp.h), built from a pinned audio.cpp source tree"
+description = "Raw FFI bindings to audio.cpp's C ABI (audiocpp.h): bundled CMake build or runtime dynamic loading"
 readme = "README.md"
 keywords = ["tts", "speech", "audio", "ggml", "ffi"]
 categories = ["external-ffi-bindings", "multimedia::audio"]
@@ -16,13 +16,21 @@ authors.workspace = true
 [lib]
 doctest = false
 
+[dependencies]
+libloading = { version = "0.8", optional = true }
+
 [build-dependencies]
-cmake = "0.1.54"
+cmake = { version = "0.1.54", optional = true }
 
 [features]
+# Default: compile and link audio.cpp from the pinned submodule (or AUDIOCPP_DIR).
+# Use `default-features = false, features = ["dynamic"]` to load a prebuilt
+# audiocpp shared library at runtime with zero C++ toolchain required.
+default = ["bundled", "openmp", "metal"]
+bundled = ["dep:cmake"]
+dynamic = ["dep:libloading"]
 # OpenMP for audio.cpp's host code, as upstream builds it. Off = no vcomp140.dll /
 # libgomp dependency, at some host-side speed cost (measure for your families).
-default = ["openmp", "metal"]
 openmp = []
 # Compile ggml's CPU kernels for THIS machine's instruction set. Faster here,
 # SIGILL on older CPUs: never enable it for a build you ship.
@@ -39,6 +47,7 @@ gpl-espeak = []
 all-models = []
 
 # BEGIN GENERATED MODEL FEATURES (cargo xtask features)
+model-ace_music = []
 model-ace_step = []
 model-apollo = []
 model-ast_audioset = []
@@ -55,11 +64,13 @@ model-chatterbox = []
 model-chatterbox_turbo = []
 model-citrinet_asr = []
 model-cohere_asr = []
+model-cohere_asr2 = []
 model-confucius4_r2t2 = []
 model-confucius4_tts = []
 model-controlfoley = []
 model-cosyvoice3 = []
 model-crisperwhisper = []
+model-dbs = []
 model-demucs = []
 model-dettato = []
 model-ditto = []
@@ -77,9 +88,11 @@ model-fish_drama3 = []
 model-foundation_1 = []
 model-fun_asr_nano = []
 model-gigaam_asr = []
+model-gigaedge_tts = []
 model-glm_tts = []
 model-granite5asr = []
 model-granite_speech5 = []
+model-haru = []
 model-heartmula = []
 model-higgs_audio_stt = []
 model-higgs_audio_tts = []
@@ -99,9 +112,12 @@ model-latentsync = []
 model-lfm2_audio = []
 model-lfm3_audio = []
 model-lfm_d1_omni = []
+model-libra_tts = []
 model-liveavatar = []
+model-longcat_audiodit2 = []
 model-m5_tts = []
 model-magenta_realtime_2 = []
+model-magenta_realtime_3 = []
 model-magpie_tts = []
 model-maya1 = []
 model-meanvc2 = []
@@ -146,6 +162,7 @@ model-pulsevad = []
 model-qwen3_asr = []
 model-qwen3_forced_aligner = []
 model-qwen3_tts = []
+model-qwen_audio_jev = []
 model-realtime_reuse = []
 model-reuse = []
 model-reverb = []
@@ -187,6 +204,7 @@ model-voxtral_realtime = []
 model-voxtral_tts = []
 model-whistle_asr = []
 model-xtts_v2 = []
+model-yingmusic_singer_plus = []
 model-yue2 = []
 model-zipvoice = []
 model-zonos2 = []

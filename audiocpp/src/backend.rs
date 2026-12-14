@@ -1,7 +1,8 @@
 use std::fmt;
 
 /// The compute backend a session runs on. A backend must be compiled in
-/// (`vulkan`, `cuda`, `metal`, `hip` features); the CPU always is.
+/// (`vulkan`, `cuda`, `metal`, `hip` features, or present in the dynamically
+/// loaded library); the CPU always is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum BackendKind {
     Cpu,
@@ -29,12 +30,47 @@ impl BackendKind {
             BackendKind::Best => "best",
         }
     }
+
+    /// Parses a backend name reported by audio.cpp (e.g. `"cuda"`, `"hip"`, `"rocm"`, `"cpu"`).
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.to_ascii_lowercase().as_str() {
+            "cpu" => Some(BackendKind::Cpu),
+            "cuda" => Some(BackendKind::Cuda),
+            "hip" | "rocm" => Some(BackendKind::Hip),
+            "vulkan" => Some(BackendKind::Vulkan),
+            "metal" => Some(BackendKind::Metal),
+            "webgpu" => Some(BackendKind::WebGpu),
+            "sycl" => Some(BackendKind::Sycl),
+            "best" => Some(BackendKind::Best),
+            _ => None,
+        }
+    }
 }
 
 impl fmt::Display for BackendKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
+}
+
+/// Concrete primary backend and device resolved for a [`crate::Session`] (C ABI 0.6+).
+///
+/// When a session is opened with [`BackendKind::Best`], [`crate::Session::backend`]
+/// reports the actual backend selected (`"cuda"`, `"hip"`, `"vulkan"`, `"metal"`,
+/// `"webgpu"`, `"sycl"`, or `"cpu"`). Individual families may still run auxiliary
+/// stages on CPU by design.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionBackend {
+    /// Resolved backend name as reported by audio.cpp (`"rocm"` is normalized to `"hip"`).
+    pub backend: String,
+    /// Parsed [`BackendKind`], if recognized by this crate.
+    pub kind: Option<BackendKind>,
+    /// Concrete device index within the backend.
+    pub device: i32,
+    /// Device name reported by ggml/audio.cpp (empty if unavailable).
+    pub device_name: String,
+    /// Device description reported by ggml/audio.cpp (empty if unavailable).
+    pub device_description: String,
 }
 
 /// Where and with how many threads a session runs.

@@ -31,33 +31,39 @@ fn check_audio(call: &'static str, samples: &[f32], sample_rate: u32, channels: 
 }
 
 impl Request {
+    /// Creates an empty request.
+    ///
+    /// In `dynamic`-only mode, call [`crate::load_library`] first or use [`Request::try_new`].
     pub fn new() -> Self {
         // SAFETY: returns a new handle; NULL only when memory is exhausted.
         let raw = unsafe { sys::audiocpp_request_create() };
         Request { ptr: NonNull::new(raw).expect("audiocpp_request_create returned NULL (out of memory)") }
     }
 
-    fn set_str(
-        &mut self,
-        call: &'static str,
-        what: &str,
-        value: &str,
-        f: unsafe extern "C" fn(*mut sys::audiocpp_request, *const c_char) -> sys::audiocpp_status,
-    ) -> Result<&mut Self> {
+    /// Fallible version of [`Request::new`] that checks library readiness first
+    /// (useful in `dynamic` mode when avoiding panics before [`crate::load_library`]).
+    pub fn try_new() -> Result<Self> {
+        crate::version::ensure_compatible()?;
+        let raw = unsafe { sys::audiocpp_request_create() };
+        NonNull::new(raw)
+            .map(|ptr| Request { ptr })
+            .ok_or_else(|| Error::new(crate::Status::OutOfMemory, "audiocpp_request_create", "out of memory"))
+    }
+
+    fn set_str<F>(&mut self, call: &'static str, what: &str, value: &str, f: F) -> Result<&mut Self>
+    where
+        F: FnOnce(*mut sys::audiocpp_request, *const c_char) -> sys::audiocpp_status,
+    {
         let v = ffi::cstring(call, what, value)?;
-        // SAFETY: valid handle and string; the call copies it.
-        check(unsafe { f(self.ptr.as_ptr(), v.as_ptr()) }, call)?;
+        check(f(self.ptr.as_ptr(), v.as_ptr()), call)?;
         Ok(self)
     }
 
-    fn set_f32(
-        &mut self,
-        call: &'static str,
-        value: f32,
-        f: unsafe extern "C" fn(*mut sys::audiocpp_request, f32) -> sys::audiocpp_status,
-    ) -> Result<&mut Self> {
-        // SAFETY: valid handle.
-        check(unsafe { f(self.ptr.as_ptr(), value) }, call)?;
+    fn set_f32<F>(&mut self, call: &'static str, value: f32, f: F) -> Result<&mut Self>
+    where
+        F: FnOnce(*mut sys::audiocpp_request, f32) -> sys::audiocpp_status,
+    {
+        check(f(self.ptr.as_ptr(), value), call)?;
         Ok(self)
     }
 
@@ -88,12 +94,9 @@ impl Request {
 
     /// The transcript language alone, without the `language` option.
     pub fn text_language(&mut self, language: &str) -> Result<&mut Self> {
-        self.set_str(
-            "audiocpp_request_set_text_language",
-            "language",
-            language,
-            sys::audiocpp_request_set_text_language,
-        )
+        self.set_str("audiocpp_request_set_text_language", "language", language, |r, s| unsafe {
+            sys::audiocpp_request_set_text_language(r, s)
+        })
     }
 
     /// Input audio: interleaved float PCM in [-1, 1], any rate and channel count.
@@ -120,35 +123,42 @@ impl Request {
 
     /// A built-in or cached voice, by id (what `audiocpp_cli --voice-id` sets).
     pub fn voice_id(&mut self, id: &str) -> Result<&mut Self> {
-        self.set_str("audiocpp_request_set_voice_id", "voice id", id, sys::audiocpp_request_set_voice_id)
+        self.set_str("audiocpp_request_set_voice_id", "voice id", id, |r, s| unsafe {
+            sys::audiocpp_request_set_voice_id(r, s)
+        })
     }
 
     /// Style conditioning, for families that take it
     /// ([`crate::Model::supports_style_condition`]).
     pub fn style_language(&mut self, language: &str) -> Result<&mut Self> {
-        self.set_str(
-            "audiocpp_request_set_style_language",
-            "language",
-            language,
-            sys::audiocpp_request_set_style_language,
-        )
+        self.set_str("audiocpp_request_set_style_language", "language", language, |r, s| unsafe {
+            sys::audiocpp_request_set_style_language(r, s)
+        })
     }
 
     pub fn emotion(&mut self, emotion: &str) -> Result<&mut Self> {
-        self.set_str("audiocpp_request_set_emotion", "emotion", emotion, sys::audiocpp_request_set_emotion)
+        self.set_str("audiocpp_request_set_emotion", "emotion", emotion, |r, s| unsafe {
+            sys::audiocpp_request_set_emotion(r, s)
+        })
     }
 
     /// 1.0 = the model's normal rate.
     pub fn speaking_rate(&mut self, rate: f32) -> Result<&mut Self> {
-        self.set_f32("audiocpp_request_set_speaking_rate", rate, sys::audiocpp_request_set_speaking_rate)
+        self.set_f32("audiocpp_request_set_speaking_rate", rate, |r, v| unsafe {
+            sys::audiocpp_request_set_speaking_rate(r, v)
+        })
     }
 
     pub fn pitch_shift(&mut self, shift: f32) -> Result<&mut Self> {
-        self.set_f32("audiocpp_request_set_pitch_shift", shift, sys::audiocpp_request_set_pitch_shift)
+        self.set_f32("audiocpp_request_set_pitch_shift", shift, |r, v| unsafe {
+            sys::audiocpp_request_set_pitch_shift(r, v)
+        })
     }
 
     pub fn energy_scale(&mut self, scale: f32) -> Result<&mut Self> {
-        self.set_f32("audiocpp_request_set_energy_scale", scale, sys::audiocpp_request_set_energy_scale)
+        self.set_f32("audiocpp_request_set_energy_scale", scale, |r, v| unsafe {
+            sys::audiocpp_request_set_energy_scale(r, v)
+        })
     }
 
     pub fn style_tag(&mut self, key: &str, value: &str) -> Result<&mut Self> {

@@ -3,8 +3,15 @@
 //! These declarations mirror the header of the pinned audio.cpp (`audio.cpp/`
 //! submodule) one to one. They are written by hand, and `cargo xtask
 //! check-abi` proves them against the header: every function, the ABI
-//! version, and the header's hash recorded in `abi.lock`. Any change to the
-//! header fails that check until the declarations are reviewed.
+//! version, and the header's hash recorded in `abi.lock`.
+//!
+//! Two loading modes are supported behind the exact same function surface:
+//! - `bundled` (default): compiles and links audio.cpp at build time (`build.rs`),
+//!   choosing model families with `model-*` features (or linking `AUDIOCPP_DIR`).
+//! - `dynamic`: loads a prebuilt `audiocpp.dll` / `libaudiocpp.so` / `libaudiocpp.dylib`
+//!   at run time via [`dynamic::init`] with zero C++ build toolchain required.
+//!   Both features may also be enabled simultaneously: when a dynamic library is
+//!   initialized it takes precedence; otherwise calls go to the bundled library.
 //!
 //! Use the safe `audiocpp` crate unless you need the raw surface. The contract
 //! these functions follow (from the header and audio.cpp's docs/c_api.md):
@@ -19,13 +26,26 @@
 
 #![allow(non_camel_case_types)]
 
+#[cfg(all(not(feature = "bundled"), not(feature = "dynamic"), not(doc)))]
+compile_error!(
+    "audiocpp-sys: enable at least one loading mode: `bundled` (default, compiles/links audio.cpp) \
+     or `dynamic` (loads audiocpp shared library at runtime)"
+);
+
 use std::marker::{PhantomData, PhantomPinned};
 use std::os::raw::{c_char, c_float, c_int, c_void};
 
+#[cfg(feature = "dynamic")]
+pub mod dynamic;
+
 /// ABI version of the header these declarations were written against.
 pub const AUDIOCPP_ABI_VERSION_MAJOR: u32 = 0;
-pub const AUDIOCPP_ABI_VERSION_MINOR: u32 = 4;
+pub const AUDIOCPP_ABI_VERSION_MINOR: u32 = 7;
 pub const AUDIOCPP_ABI_VERSION_PATCH: u32 = 0;
+
+/// Oldest minor C ABI accepted by `dynamic` loading (0.4.x; newer 0.5–0.7 symbols
+/// are resolved optionally and return `AUDIOCPP_ERR_NOT_AVAILABLE` / `0` when absent).
+pub const AUDIOCPP_MIN_ABI_VERSION_MINOR: u32 = 4;
 
 // ---------------------------------------------------------------------------
 // Status and logging
@@ -50,6 +70,16 @@ pub const AUDIOCPP_LOG_LEVEL_CONT: audiocpp_log_level = 5;
 
 pub type audiocpp_log_callback =
     Option<unsafe extern "C" fn(level: audiocpp_log_level, text: *const c_char, user_data: *mut c_void)>;
+
+/// Synchronous callback invoked per completed item in `audiocpp_session_run_batch_callback` (ABI 0.7+).
+/// `result` is borrowed for the duration of the callback; never call `audiocpp_result_free` on it.
+pub type audiocpp_batch_result_callback =
+    Option<unsafe extern "C" fn(index: usize, result: *const audiocpp_result, user_data: *mut c_void)>;
+
+/// Synchronous callback for push-based streaming sessions (ABI 0.5+).
+/// `event` is borrowed for the duration of the callback; never call `audiocpp_event_free` on it.
+pub type audiocpp_stream_event_callback =
+    Option<unsafe extern "C" fn(event: *const audiocpp_event, user_data: *mut c_void)>;
 
 // ---------------------------------------------------------------------------
 // Opaque handles
@@ -126,9 +156,129 @@ pub const AUDIOCPP_VOICE_ACTIVITY_SPEECH_END: audiocpp_voice_activity_kind = 1;
 pub const AUDIOCPP_VOICE_ACTIVITY_SPEECH_SEGMENT: audiocpp_voice_activity_kind = 2;
 
 // ---------------------------------------------------------------------------
-// Functions (77, in header order)
+// Single-source-of-truth ABI table (bundled extern "C" + dynamic symbol table)
 // ---------------------------------------------------------------------------
-extern "C" {
+#[cfg(feature = "dynamic")]
+macro_rules! sym_field_ty {
+    ($fn_ty:ty;) => {
+        $fn_ty
+    };
+    ($fn_ty:ty; $fallback:expr) => {
+        Option<$fn_ty>
+    };
+}
+
+#[cfg(feature = "dynamic")]
+macro_rules! load_sym {
+    ($lib:expr, $name:ident;) => {
+        *$lib
+            .get(concat!(stringify!($name), "\0").as_bytes())
+            .map_err(|source| crate::dynamic::DynamicLoadError::MissingSymbol { symbol: stringify!($name), source })?
+    };
+    ($lib:expr, $name:ident; $fallback:expr) => {
+        $lib.get(concat!(stringify!($name), "\0").as_bytes()).ok().map(|s| *s)
+    };
+}
+
+#[cfg(feature = "dynamic")]
+macro_rules! call_sym {
+    ($syms:expr, $name:ident ($($arg:ident),*);) => {
+        ($syms.$name)($($arg),*)
+    };
+    ($syms:expr, $name:ident ($($arg:ident),*); $fallback:expr) => {
+        match $syms.$name {
+            Some(f) => f($($arg),*),
+            None => $fallback,
+        }
+    };
+}
+
+macro_rules! define_abi {
+    (
+        $(
+            $(#[optional($fallback:expr)])?
+            pub fn $name:ident ( $($arg:ident : $ty:ty),* $(,)? ) $(-> $ret:ty)?;
+        )*
+    ) => {
+        #[cfg(feature = "bundled")]
+        mod linked {
+            use super::*;
+            extern "C" {
+                $(
+                    pub fn $name ( $($arg : $ty),* ) $(-> $ret)?;
+                )*
+            }
+        }
+
+        // Bundled-only: expose the raw extern "C" functions directly with zero indirection.
+        #[cfg(all(feature = "bundled", not(feature = "dynamic")))]
+        pub use linked::*;
+
+        /// Resolved function-pointer table for a dynamically loaded `audiocpp` library.
+        #[cfg(feature = "dynamic")]
+        #[allow(missing_debug_implementations)]
+        pub struct Symbols {
+            $(
+                pub $name: sym_field_ty!(unsafe extern "C" fn( $($arg : $ty),* ) $(-> $ret)?; $($fallback)?),
+            )*
+        }
+
+        #[cfg(feature = "dynamic")]
+        impl Symbols {
+            /// Resolves all required (`0.4+`) and optional (`0.5+`–`0.7+`) C ABI symbols from `lib`.
+            ///
+            /// # Safety
+            /// `lib` must outlive every invocation of the returned function pointers.
+            pub(crate) unsafe fn load(lib: &libloading::Library) -> Result<Self, crate::dynamic::DynamicLoadError> {
+                Ok(Self {
+                    $(
+                        $name: load_sym!(lib, $name; $($fallback)?),
+                    )*
+                })
+            }
+        }
+
+        // Dynamic-only: dispatch every call through the process-wide dynamically loaded library.
+        #[cfg(all(feature = "dynamic", not(feature = "bundled")))]
+        #[allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
+        mod dispatch {
+            use super::*;
+            $(
+                #[inline]
+                pub unsafe fn $name ( $($arg : $ty),* ) $(-> $ret)? {
+                    let syms = &crate::dynamic::get().symbols;
+                    call_sym!(syms, $name ($($arg),*); $($fallback)?)
+                }
+            )*
+        }
+
+        // Both bundled + dynamic: use the dynamic library if initialized, else the bundled one.
+        #[cfg(all(feature = "dynamic", feature = "bundled"))]
+        #[allow(clippy::missing_safety_doc, clippy::too_many_arguments)]
+        mod dispatch {
+            use super::*;
+            $(
+                #[inline]
+                pub unsafe fn $name ( $($arg : $ty),* ) $(-> $ret)? {
+                    if let Some(lib) = crate::dynamic::try_get() {
+                        let syms = &lib.symbols;
+                        call_sym!(syms, $name ($($arg),*); $($fallback)?)
+                    } else {
+                        linked::$name($($arg),*)
+                    }
+                }
+            )*
+        }
+
+        #[cfg(feature = "dynamic")]
+        pub use dispatch::*;
+    };
+}
+
+// ---------------------------------------------------------------------------
+// Functions (82, in header order)
+// ---------------------------------------------------------------------------
+define_abi! {
     // Versioning
     pub fn audiocpp_abi_version() -> u32;
     pub fn audiocpp_build_version() -> *const c_char;
@@ -222,6 +372,15 @@ extern "C" {
     ) -> audiocpp_status;
     pub fn audiocpp_session_free(session: *mut audiocpp_session);
     pub fn audiocpp_session_family(session: *const audiocpp_session) -> *const c_char;
+    // ABI 0.6
+    #[optional(AUDIOCPP_ERR_NOT_AVAILABLE)]
+    pub fn audiocpp_session_backend(
+        session: *const audiocpp_session,
+        out_backend: *mut *const c_char,
+        out_device: *mut c_int,
+        out_device_name: *mut *const c_char,
+        out_device_description: *mut *const c_char,
+    ) -> audiocpp_status;
     pub fn audiocpp_session_prepare(
         session: *mut audiocpp_session,
         request: *const audiocpp_request,
@@ -230,6 +389,24 @@ extern "C" {
         session: *mut audiocpp_session,
         request: *const audiocpp_request,
         out_result: *mut *mut audiocpp_result,
+    ) -> audiocpp_status;
+    // ABI 0.7
+    #[optional(0)]
+    pub fn audiocpp_session_supports_batch(session: *const audiocpp_session) -> c_int;
+    #[optional(AUDIOCPP_ERR_NOT_AVAILABLE)]
+    pub fn audiocpp_session_run_batch(
+        session: *mut audiocpp_session,
+        requests: *const *const audiocpp_request,
+        count: usize,
+        out_results: *mut *mut audiocpp_result,
+    ) -> audiocpp_status;
+    #[optional(AUDIOCPP_ERR_NOT_AVAILABLE)]
+    pub fn audiocpp_session_run_batch_callback(
+        session: *mut audiocpp_session,
+        requests: *const *const audiocpp_request,
+        count: usize,
+        callback: audiocpp_batch_result_callback,
+        user_data: *mut c_void,
     ) -> audiocpp_status;
 
     // Request
@@ -386,6 +563,13 @@ extern "C" {
         out_output: *mut audiocpp_stream_output_kind,
         out_preferred_chunk_samples: *mut i64,
         out_preferred_chunk_seconds: *mut f64,
+    ) -> audiocpp_status;
+    // ABI 0.5
+    #[optional(AUDIOCPP_ERR_NOT_AVAILABLE)]
+    pub fn audiocpp_stream_set_event_callback(
+        session: *mut audiocpp_session,
+        callback: audiocpp_stream_event_callback,
+        user_data: *mut c_void,
     ) -> audiocpp_status;
     pub fn audiocpp_stream_start(session: *mut audiocpp_session, request: *const audiocpp_request) -> audiocpp_status;
     pub fn audiocpp_stream_push(
