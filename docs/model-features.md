@@ -4,7 +4,7 @@
 
 One Cargo feature per audio.cpp model target. Enable a feature on `audiocpp` (or `audiocpp-sys`) to compile that family into the library; no model feature builds the core runtime only. Aliases are the other names audio.cpp accepts for the same target (for `AUDIOCPP_MODELS`).
 
-162 targets.
+165 targets.
 
 | Feature | Aliases |
 |---|---|
@@ -46,6 +46,7 @@ One Cargo feature per audio.cpp model target. Enable a feature on `audiocpp` (or
 | `model-fireredtts3` |  |
 | `model-fish_audio` |  |
 | `model-fish_drama3` |  |
+| `model-fish_realtime` |  |
 | `model-foundation_1` |  |
 | `model-fun_asr_nano` |  |
 | `model-gigaam_asr` |  |
@@ -63,6 +64,7 @@ One Cargo feature per audio.cpp model target. Enable a feature on `audiocpp` (or
 | `model-index_tts2` |  |
 | `model-inflect_v2` |  |
 | `model-irodori_tts` |  |
+| `model-irodori_tts_v5` |  |
 | `model-kale_tts` |  |
 | `model-kitten_tts` |  |
 | `model-kitten_tts2` |  |
@@ -111,6 +113,7 @@ One Cargo feature per audio.cpp model target. Enable a feature on `audiocpp` (or
 | `model-omnivoice` |  |
 | `model-open_wake_word` |  |
 | `model-outetts` |  |
+| `model-overtone` |  |
 | `model-owsm` |  |
 | `model-owsm_ctc` |  |
 | `model-parakeet_tdt` |  |
