@@ -4,7 +4,7 @@
 
 One Cargo feature per audio.cpp model target. Enable a feature on `audiocpp` (or `audiocpp-sys`) to compile that family into the library; no model feature builds the core runtime only. Aliases are the other names audio.cpp accepts for the same target (for `AUDIOCPP_MODELS`).
 
-171 targets.
+172 targets.
 
 | Feature | Aliases |
 |---|---|
@@ -172,6 +172,7 @@ One Cargo feature per audio.cpp model target. Enable a feature on `audiocpp` (or
 | `model-voxmel_tts` |  |
 | `model-voxtral_realtime` |  |
 | `model-voxtral_tts` |  |
+| `model-voxtream3` |  |
 | `model-whistle_asr` |  |
 | `model-xtts_v2` |  |
 | `model-yingmusic_singer_plus` |  |
