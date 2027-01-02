@@ -3,6 +3,7 @@ use std::fmt;
 use std::os::raw::{c_int, c_void};
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::ptr::{self, NonNull};
+use std::sync::{Arc, Mutex};
 
 use audiocpp_sys as sys;
 
@@ -59,6 +60,42 @@ unsafe extern "C" fn batch_result_trampoline<F>(
     }
 }
 
+/// Thread-safe handle to cancel a [`Session`]'s active offline run from another thread (C ABI 0.8+).
+///
+/// The handle becomes a safe no-op once its [`Session`] is dropped. Per audio.cpp's C ABI contract,
+/// after a run is cancelled the caller must discard the [`Session`]; the parent [`crate::Model`]
+/// may be kept.
+#[derive(Clone)]
+pub struct CancelHandle {
+    live_ptr: Arc<Mutex<Option<usize>>>,
+}
+
+impl CancelHandle {
+    /// Requests that the session's active offline run stop (C ABI 0.8+).
+    ///
+    /// Safe to call from any thread. Returns `Ok(())` if the session was already dropped or not
+    /// currently running, or [`crate::Status::NotAvailable`] if the loaded library is older than
+    /// C ABI 0.8.
+    pub fn cancel(&self) -> Result<()> {
+        const CALL: &str = "audiocpp_cancel_session";
+        require_abi(0, 8, CALL)?;
+        let guard = self.live_ptr.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(addr) = *guard else {
+            return Ok(());
+        };
+        // SAFETY: `live_ptr` is cleared under this mutex before `audiocpp_session_free` runs in
+        // `Session::drop`, and `audiocpp_cancel_session` is documented thread-safe in `audiocpp.h`.
+        check(unsafe { sys::audiocpp_cancel_session(addr as *mut sys::audiocpp_session) }, CALL)
+    }
+}
+
+impl fmt::Debug for CancelHandle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let alive = self.live_ptr.lock().map(|g| g.is_some()).unwrap_or(false);
+        f.debug_struct("CancelHandle").field("alive", &alive).finish()
+    }
+}
+
 /// A model opened for one task on one backend. Keep it alive between requests:
 /// audio.cpp reuses its graphs and caches across runs of the same session.
 ///
@@ -66,6 +103,7 @@ unsafe extern "C" fn batch_result_trampoline<F>(
 /// opening several sessions.
 pub struct Session {
     ptr: NonNull<sys::audiocpp_session>,
+    live_ptr: Arc<Mutex<Option<usize>>>,
     stream_callback: Option<Box<StreamCallbackBox>>,
 }
 
@@ -74,7 +112,13 @@ unsafe impl Send for Session {}
 
 impl Session {
     pub(crate) fn from_raw(ptr: NonNull<sys::audiocpp_session>) -> Self {
-        Session { ptr, stream_callback: None }
+        let live_ptr = Arc::new(Mutex::new(Some(ptr.as_ptr() as usize)));
+        Session { ptr, live_ptr, stream_callback: None }
+    }
+
+    /// Returns a thread-safe handle that can cancel this session's active offline run (C ABI 0.8+).
+    pub fn cancel_handle(&self) -> CancelHandle {
+        CancelHandle { live_ptr: Arc::clone(&self.live_ptr) }
     }
 
     /// The family of the model this session runs.
@@ -276,6 +320,12 @@ impl Session {
 
 impl Drop for Session {
     fn drop(&mut self) {
+        // Detach any outstanding `CancelHandle`s before freeing the C handle so a concurrent
+        // `cancel()` call can never observe a dangling pointer.
+        {
+            let mut guard = self.live_ptr.lock().unwrap_or_else(|e| e.into_inner());
+            *guard = None;
+        }
         if self.stream_callback.is_some() && supports_abi(0, 5) {
             // SAFETY: clear the C callback pointer before freeing the session and
             // before dropping `self.stream_callback`.

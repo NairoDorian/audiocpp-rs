@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased — 2027-01-02
+
+**C ABI 0.8.0 (83 functions, 179 model targets) and safe cross-thread session cancellation.**
+
+Pin moved to `audio.cpp` `e1f9ed3a` (`v0.9.10-preview-72-ge1f9ed3a`, 290 commits ahead of `9f1da8d3`).
+
+### Added
+- **C ABI 0.8.0 support:** bound `audiocpp_cancel_session` (optional in `dynamic` mode for backwards compatibility with ABI 0.4–0.7 libraries), mapped `AUDIOCPP_ERR_CANCELLED` to `Status::Cancelled`, and added thread-safe `CancelHandle` (`Session::cancel_handle() -> CancelHandle`, automatically detached on `Session::drop`).
+- Regenerated model features (`179` model targets) and updated `audiocpp-sys/abi.lock`.
+
 ## 0.3.0 — 2026-12-14
 
 **C ABI 0.7.0, runtime `dynamic` loading mode, Android NDK build wiring, and self-healing 3-tier upstream automation.**

@@ -2,6 +2,6 @@
 # against this header. A different hash means the header changed: review
 # audiocpp-sys/src/lib.rs, then update.
 header = "include/audiocpp.h"
-sha256 = "4b3935f3f2384ff273f655475b8ac024bfdd46bb0cfe7d9c0a5f034ba5ba609d"
-abi = "0.7.0"
-reviewed-at = "v0.9.8-mr3-acemusic-9-g9f1da8d3"
+sha256 = "d2139d8b014250fa6a809c0ea658b664af357f1eacf98e3edefaa1e5c467c6bc"
+abi = "0.8.0"
+reviewed-at = "v0.9.10-preview-72-ge1f9ed3a"

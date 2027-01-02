@@ -65,7 +65,7 @@ pub use request::Request;
 pub use result::{
     Artifact, ArtifactKind, Audio, ResultData, ResultView, Segment, SpeakerTurn, TaskResult, Transcript, Word,
 };
-pub use session::Session;
+pub use session::{CancelHandle, Session};
 pub use stream::{Event, EventView, Stream, StreamInput, StreamOutput, StreamPolicy, VoiceActivity, VoiceActivityKind};
 pub use task::{tasks, try_tasks, Mode, Task};
 pub use version::{

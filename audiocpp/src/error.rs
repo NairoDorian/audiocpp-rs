@@ -15,6 +15,8 @@ pub enum Status {
     OutOfRange,
     /// The result has no output of that kind, or the model cannot do that.
     NotAvailable,
+    /// The session's active offline run was cancelled via [`crate::CancelHandle::cancel`] (C ABI 0.8+).
+    Cancelled,
     /// The loaded library's ABI does not match these bindings.
     AbiMismatch,
     /// A status code this crate does not know (a newer library).
@@ -31,6 +33,7 @@ impl Status {
             sys::AUDIOCPP_ERR_OUT_OF_MEMORY => Status::OutOfMemory,
             sys::AUDIOCPP_ERR_OUT_OF_RANGE => Status::OutOfRange,
             sys::AUDIOCPP_ERR_NOT_AVAILABLE => Status::NotAvailable,
+            sys::AUDIOCPP_ERR_CANCELLED => Status::Cancelled,
             other => Status::Unknown(other),
         }
     }
@@ -44,6 +47,7 @@ impl Status {
             Status::OutOfMemory => "out of memory".into(),
             Status::OutOfRange => "out of range".into(),
             Status::NotAvailable => "not available".into(),
+            Status::Cancelled => "cancelled".into(),
             Status::AbiMismatch => "ABI mismatch".into(),
             Status::Unknown(code) => format!("unknown status {code}"),
         }

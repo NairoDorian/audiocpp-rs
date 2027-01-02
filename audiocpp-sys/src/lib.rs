@@ -40,10 +40,10 @@ pub mod dynamic;
 
 /// ABI version of the header these declarations were written against.
 pub const AUDIOCPP_ABI_VERSION_MAJOR: u32 = 0;
-pub const AUDIOCPP_ABI_VERSION_MINOR: u32 = 7;
+pub const AUDIOCPP_ABI_VERSION_MINOR: u32 = 8;
 pub const AUDIOCPP_ABI_VERSION_PATCH: u32 = 0;
 
-/// Oldest minor C ABI accepted by `dynamic` loading (0.4.x; newer 0.5–0.7 symbols
+/// Oldest minor C ABI accepted by `dynamic` loading (0.4.x; newer 0.5–0.8 symbols
 /// are resolved optionally and return `AUDIOCPP_ERR_NOT_AVAILABLE` / `0` when absent).
 pub const AUDIOCPP_MIN_ABI_VERSION_MINOR: u32 = 4;
 
@@ -59,6 +59,7 @@ pub const AUDIOCPP_ERR_RUNTIME: audiocpp_status = 4;
 pub const AUDIOCPP_ERR_OUT_OF_MEMORY: audiocpp_status = 5;
 pub const AUDIOCPP_ERR_OUT_OF_RANGE: audiocpp_status = 6;
 pub const AUDIOCPP_ERR_NOT_AVAILABLE: audiocpp_status = 7;
+pub const AUDIOCPP_ERR_CANCELLED: audiocpp_status = 8;
 
 pub type audiocpp_log_level = c_int;
 pub const AUDIOCPP_LOG_LEVEL_NONE: audiocpp_log_level = 0;
@@ -408,6 +409,9 @@ define_abi! {
         callback: audiocpp_batch_result_callback,
         user_data: *mut c_void,
     ) -> audiocpp_status;
+    // ABI 0.8
+    #[optional(AUDIOCPP_ERR_NOT_AVAILABLE)]
+    pub fn audiocpp_cancel_session(session: *mut audiocpp_session) -> audiocpp_status;
 
     // Request
     pub fn audiocpp_request_create() -> *mut audiocpp_request;
